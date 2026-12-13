@@ -163,9 +163,22 @@ const idf = {}; Object.keys(df).forEach(w => idf[w] = Math.log(1 + CH.length / d
 const d0 = new Date(), y0 = d0.getFullYear();
 const AY = d0.getMonth() >= 7 ? y0 + "/" + (y0 + 1) : (y0 - 1) + "/" + y0;
 
+function ed1(a, b) {
+  if (a === b) return true;
+  const la = a.length, lb = b.length;
+  if (Math.abs(la - lb) > 1) return false;
+  let i = 0, j = 0, e = 0;
+  while (i < la && j < lb) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++e > 1) return false;
+    if (la > lb) i++; else if (lb > la) j++; else { i++; j++; }
+  }
+  return e + (la - i) + (lb - j) <= 1;
+}
 function match(set, q) {
   if (set.has(q)) return 1;
   if (q.length >= 4) for (const t of set) if (t.length >= 4 && (t.startsWith(q) || q.startsWith(t))) return 0.8;
+  if (q.length >= 5) for (const t of set) if (t.length >= 5 && ed1(q, t)) return 0.6;
   return 0;
 }
 function score(c, qt) {
@@ -173,6 +186,66 @@ function score(c, qt) {
   for (const q of qt) { const a = match(c.k, q), b = match(c.tk, q); s += (Math.max(a, b * 1.5) + (a && b ? 0.3 : 0)) * (idf[q] || 1); }
   return s;
 }
+let lastKind = "";
+const cn = k => { const c = (typeof CONTACTS !== "undefined" ? CONTACTS : []).find(x => x[0].includes(k)); return c ? c[0] + " (" + c[1] + ")" : ""; };
+function weekLookup(words) {
+  if (!words.length) return "";
+  const rows = CH.filter(c => c.b && /الأسبوع \d/.test(c.x));
+  const sc = rows.map(c => ({ c, s: words.reduce((a, w) => a + match(c.k, w) * (idf[w] || 1), 0) })).filter(r => r.s > 0).sort((a, b) => b.s - a.s);
+  if (!sc.length || sc[0].s < 2) return "";
+  return sc.filter(r => r.s >= 0.85 * sc[0].s).slice(0, 4).map(r => "• " + r.c.x).join("\n");
+}
+function intentAnswer(q, n) {
+  const school = "يمكنك الاتصال بالمدرسة على " + CONFIG.phone + " أو مراسلتها على " + CONFIG.mail + ".";
+  if (/م[نت]سق/.test(n) && !/شؤون|شئون|طلاب|طالبات/.test(n)) {
+    lastKind = "soft";
+    return "لا تتوفر لدي أسماء منسقات المواد أو أرقامهن. للاستفسار عن مادة معيّنة تواصلي مع " + (cn("الأكاديمية") || "النائبة الأكاديمية") + " أو مع مشرفة الصف من قسم «أرقام التواصل». " + school;
+  }
+  if (/(غير|تغيير|تحديث|تعديل|تبديل|بدل)/.test(n) && /(رقم|جوال|هاتف|موبايل)/.test(n) && (/sms/i.test(q) || /(رسايل|رسائل|المسجل|مسجل|بيانات|ترسل|المدرسه)/.test(n))) {
+    lastKind = "soft";
+    return "لا تتوفر لدي تفاصيل إجراء تغيير رقم الجوال المسجّل لاستقبال رسائل المدرسة. يُرجى التواصل مع المدرسة لتحديث بيانات التواصل. " + school;
+  }
+  if (/(ملتحق|مستجد|جديد|منقول)/.test(n) && /اختبار/.test(n)) {
+    lastKind = "soft";
+    return "لا تتوفر لدي ترتيبات اختبارات الطالبات الملتحقات حديثًا أو المنقولات. يُرجى مراجعة " + (cn("الأكاديمية") || "النائبة الأكاديمية") + " أو التواصل مع المدرسة. تجدين جدول اختبارات نهاية الفصل لكل صف في قسم «الاختبارات». " + school;
+  }
+  if (/اختبار/.test(n) && /(متي|موعد|يوم|تاريخ|جدول|وقت)/.test(n) && !/(غياب|اجازه|منتصف|محاور)/.test(n)) {
+    const gm = n.match(/(?:صف|الصف)\s*(الاول|الثاني|الثالث|الرابع|الخامس|السادس)/) || n.match(/\b(الاول|الثاني|الثالث|الرابع|الخامس|السادس)\b/);
+    const ex = gm && (DATA.exams || []).find(e => norm(e.g) === gm[1] && /^جدول/.test(e.t));
+    if (ex) {
+      const SB = [[/عربي/, /عربي/], [/انجليزي/, /انجليزي/], [/رياضيات|حساب/, /رياضيات/], [/علوم/, /(^|\s)العلوم(\s|$)/], [/اسلامي|قران|دين/, /اسلامي/], [/اجتماعي|دراسات/, /اجتماعي/], [/حوسبه|حاسوب|كمبيوتر|تكنولوجيا/, /حوسبه/]];
+      const sb = SB.find(s => s[0].test(n));
+      const lines = ex.x.split("\n").filter(l => l.startsWith("- ") && (!sb || sb[1].test(norm(l))));
+      const head = "**جدول اختبارات نهاية الفصل الأول — الصف " + ex.g + "**\n";
+      if (sb && lines.length) return head + lines.map(l => "• " + l.slice(2)).join("\n") + "\nالاختبارات التحريرية من 8:00 إلى 9:30 صباحًا. التفاصيل الكاملة في قسم «الاختبارات».";
+      return head + ex.x;
+    }
+  }
+  if (/(محاور|محتوي|توصيف|مواضيع|المطلوب|ماذا يشمل|ايش يجي|وش يجي)/.test(n) && /اختبار/.test(n) && !/(جدول|موعد|متي|تاريخ)/.test(n)) {
+    lastKind = "soft";
+    return "لا تتوفر لدي محاور الاختبارات بالتفصيل. المتاح لدي جدول اختبارات نهاية الفصل لكل صف في قسم «الاختبارات». للاستفسار عن محاور مادة معيّنة تواصلي مع معلمة المادة من داخل نظام قطر للتعليم أو مع المدرسة. " + school;
+  }
+  if (/(تسجيل|اسجل|سجل|قبول|التحاق|نقل)/.test(n) && /(ابنت|الطالبه|بنت|صف|مدرسه)/.test(n) && !/(دخول|خروج|حساب|منصه|نظام|كلمه|تطبيق)/.test(n)) {
+    lastKind = "soft";
+    return "لا تتوفر لدي إجراءات التسجيل أو القبول أو النقل. يُرجى التواصل مع المدرسة للاستفسار عنها. " + school;
+  }
+  if (/شرح|اشرح|فيديو|يوتيوب/.test(n) && /درس|دروس/.test(n)) {
+    const words = toks(q).filter(w => !/^(درس|دروس|فيديو|يوتيوب)$/.test(w));
+    const w = weekLookup(words);
+    if (w) return "**موضع الدرس في مقرر الأسابيع**\n" + w + "\nلشرح الدروس والفيديوهات التعليمية ادخلي إلى نظام قطر للتعليم أو قناة قطر للتعليم على يوتيوب من قسم «روابط مهمة».";
+    lastKind = "soft";
+    return "لا أقدّم شرح الدروس هنا. تجدين شرح الدروس والكتب التفاعلية في نظام قطر للتعليم وعلى قناته في يوتيوب (قسم «روابط مهمة»)، ولأي استفسار عن درس معيّن تواصلي مع معلمة المادة من داخل النظام.";
+  }
+  return "";
+}
+function related(q) {
+  const qt = toks(q); if (!qt.length) return [];
+  const seen = new Set(), out = [];
+  CH.map(c => ({ c, s: score(c, qt) })).filter(r => r.s > 0.8 && r.c.t && !/^الصف /.test(r.c.t) && r.c.t.length < 90).sort((a, b) => b.s - a.s)
+    .forEach(r => { if (out.length < 3 && !seen.has(r.c.t)) { seen.add(r.c.t); out.push(r.c.t); } });
+  return out;
+}
+const relChips = q => { const r = related(q); return r.length ? '<div style="margin-top:10px"><div class="sub">هل تقصدين أحد هذه المواضيع؟</div>' + r.map(t => pill("ask", esc(t), esc(t))).join("") + '</div>' : ""; };
 function localAnswer(q) {
   const n = norm(q).trim();
   if (/تعميم/.test(n) && toks(q).filter(w => !/^(تعميم|اخر|اخير|جديد|حديث|يوجد|توجد|صدر)/.test(w)).length === 0) {
@@ -186,6 +259,7 @@ function localAnswer(q) {
   }
   if (n.length < 30 && /^(السلام|سلام|مرحبا|اهلا|هلا)/.test(n)) return "وعليكم السلام ورحمة الله 🌸 كيف يمكنني مساعدتكم؟";
   if (/(شكرا|مشكور|جزاك)/.test(n)) return "العفو، سعيدة بخدمتكم 🌸";
+  lastKind = ""; const ia = intentAnswer(q, n); if (ia) return ia;
   const qt = toks(q);
   if (!qt.length) return CONFIG.none;
   if (qt.length <= 2 && qt.some(w => !CH.some(c => match(c.k, w) || match(c.tk, w)))) return CONFIG.none;
@@ -325,7 +399,7 @@ const SCR = {
     const t0 = today();
     const per = EV.filter(e => /اختبارات|ملحق/.test(e[2]) && !/منتصف/.test(e[2])).map(([s, e, n]) => { const a = dt(s), b = dt(e || s), st = b < t0 ? "done" : a <= t0 ? "now" : "next"; return '<div class="ev ' + st + '"><span class="tag">' + (st === "done" ? "انتهت" : st === "now" ? "جارية الآن" : "قادمة") + '</span><b>' + n + '</b><span>' + fd(a) + (e ? " – " + fd(b) : "") + '</span></div>'; }).join("");
     const L = EXAMS.filter(x => eg < 0 || !x.g || x.g === "الكل" || x.g === GN[eg]);
-    return '<h3 style="margin-top:0">فترات الاختبارات المعتمدة</h3><div class="tl">' + per + '</div><h3>جدول الاختبارات</h3><div class="sub" style="font-size:11px;opacity:.6">نسخة الصفحة 4 · نسخة البيانات ' + (DATA.v || "قديمة") + '</div><div class="pills">' + ["الكل"].concat(GN).map((g, i) => pill("egr", i - 1, i ? "الصف " + g : "الكل", eg === i - 1)).join("") + '</div>' +
+    return '<h3 style="margin-top:0">فترات الاختبارات المعتمدة</h3><div class="tl">' + per + '</div><h3>جدول الاختبارات</h3><div class="sub" style="font-size:11px;opacity:.6">نسخة الصفحة 5 · نسخة البيانات ' + (DATA.v || "قديمة") + '</div><div class="pills">' + ["الكل"].concat(GN).map((g, i) => pill("egr", i - 1, i ? "الصف " + g : "الكل", eg === i - 1)).join("") + '</div>' +
       (L.length ? L.map(x => '<div class="row" style="display:block"><b>' + esc(x.t) + '</b><div class="sub">' + (x.g && x.g !== "الكل" ? "الصف " + esc(x.g) + " · " : "جميع الصفوف · ") + (x.d ? fd(dt(x.d)) : "") + '</div>' + (x.x ? '<div style="white-space:pre-line">' + fmt(x.x) + '</div>' : "") + '</div>').join("") : '<div class="card">سيتم نشر جداول الاختبارات التفصيلية هنا فور اعتمادها.</div>');
   }, f: ["متى اختبارات نهاية الفصل الأول؟", "كم يوم غياب يمنع الاختبار؟"] },
   guide: { t: "دليل الطالبة لقطر للتعليم", b: () => '<p class="sub">اضغطي على أي خطوة لعرض الشرح.</p>' + GUIDE.map(([h, x], i) => '<details class="acc"' + (i === 0 ? " open" : "") + '><summary>' + h + '</summary><div>' + fmt(x) + '</div></details>').join("") +
@@ -381,9 +455,11 @@ async function ask(q) {
   if (q === "أرقام التواصل") { go(Object.assign({}, SCR.tel)); return; }
   const s = { t: q, q, ask: 1, h: '<div class="dots"><i></i><i></i><i></i></div>', b: () => s.unclear ? '<div class="card unclear"><span class="uq">؟</span><div>' + s.h + '</div></div>' : '<div class="card ans"><span class="aq">' + ic("ask") + '</span><div>' + s.h + '</div></div>' };
   go(s); sendBtn.disabled = true;
+  lastKind = "";
   let a = await smartAnswer(q, t => { s.h = fmt(t); render(); });
   if (!a) a = localAnswer(q);
-  s.unclear = a === CONFIG.none; s.h = fmt(a) + (s.unclear ? cta(q) : ""); s.done = 1; log("ask", q, s.unclear ? 0 : 1, a);
+  const none = a === CONFIG.none;
+  s.unclear = none || lastKind === "soft"; s.h = fmt(a) + (none ? relChips(q) : "") + (s.unclear ? cta(q) : ""); s.done = 1; log("ask", q, s.unclear ? 0 : 1, a);
   turns.push({ r: "u", x: q }, { r: "b", x: a });
   sendBtn.disabled = false; render();
 }
